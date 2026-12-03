@@ -44,6 +44,10 @@ for name in ("settings.json", "settings.local.json"):
         d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
     if os.path.exists(dst):  # il /model scelto in claude-local non si perde al riavvio
         d["model"] = json.load(open(dst)).get("model", d.get("model"))
+    # Finestra 200k = 8k caratteri per l'elenco delle skill: le personali
+    # finivano come nome nudo e il modello non sapeva a cosa servissero
+    # (2026-11-27). 0.03 = 24k, l'elenco pieno ne usa circa 15k.
+    d["skillListingBudgetFraction"] = 0.03
     write(dst, d, os.stat(src).st_mode & 0o777)
 mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
 state = os.path.join(cfg, ".claude.json")
@@ -71,6 +75,14 @@ if [ "$PWD" = "$HOME" ]; then
 fi
 BASE="a-local-$(basename "$PWD")"
 args=$(printf ' %q' "$@")
+# Turno leggero (2026-11-27). Ollama dà a questi modelli 32k token di contesto e
+# tronca il prompt in silenzio: un turno di Claude Code con il system prompt
+# intero parte a 32,6k. Con il system prompt corto e sei tool in meno scende a
+# 15,5k e coder14b risponde (3 su 3); col system prompt intero degenera. Il flag
+# del system prompt non e' documentato: il modello perde le istruzioni di Claude
+# Code. I tool esclusi spariscono dal contesto; un --disallowedTools passato
+# dall'utente viene dopo e vale il suo.
+LIGHT_TOOLS="Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents"
 
 cmd="key=\$(security find-generic-password -s claude-local-proxy -a \"\$USER\" -w 2>/dev/null)
 exec env CLAUDE_CONFIG_DIR='$HOME/.claude-local' \
@@ -80,7 +92,8 @@ exec env CLAUDE_CONFIG_DIR='$HOME/.claude-local' \
   ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-4-5 \
   ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-haiku-4-5 \
   GLM_HUD_NO_USAGE=1 \
-  '$BIN'$args"
+  CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1 \
+  '$BIN' --disallowedTools \"$LIGHT_TOOLS\"$args"
 
 if [ -n "${TMUX:-}" ]; then
   # già dentro tmux: crea/riattacca detached e switcha — niente tmux nel tmux.

@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# claude-mac — Claude Code sui modelli Ollama di questa macchina (M5, 32 GB).
+# Stesso profilo di claude-local: settings rigenerati da ~/.claude, MCP ricopiati,
+# CLAUDE.md/skills/plugins symlink, transcript e memoria separati.
+# Mapping: opus=glm-4.7-flash (64k), sonnet=gemma4:26b (128k), haiku=gemma4:12b (256k).
+#
+# Il GLM 4.7 intero non ha pesi su Ollama (ritirato il 2026-07-15): opus è
+# glm-4.7-flash, l'unico GLM 4.7 installabile. A 64k sta in ~23 GB; la finestra
+# da 198k del cartellino non ci sta. Gemma 4 tiene il contesto lungo perché
+# la cache è a finestra scorrevole.
+#
+# Niente turno leggero: quello serviva ai 14B di crafthost, che a 32k
+# troncavano il system prompt. Qui la finestra parte da 64k.
+# Programma standalone, non funzione zsh: gli env si perdono nel wrap tmux
+# di claude() (2026-11-24).
+set -euo pipefail
+
+BIN="$HOME/.local/bin/claude"
+CFG="$HOME/.claude-mac"
+
+ensure_alias() {
+  local name="$1" base="$2" ctx="$3"
+  ollama show "$name" >/dev/null 2>&1 && return 0
+  ollama show "$base" >/dev/null 2>&1 || {
+    echo "manca $base: ollama pull $base" >&2
+    exit 1
+  }
+  ollama create "$name" -f - <<EOF
+FROM $base
+PARAMETER num_ctx $ctx
+EOF
+}
+
+ensure_alias mac-opus glm-4.7-flash 65536
+ensure_alias mac-sonnet gemma4:26b 131072
+ensure_alias mac-haiku gemma4:12b 262144
+
+python3 - "$CFG" <<'PY' || exit 1
+import json, os, sys
+cfg = sys.argv[1]
+os.makedirs(cfg, exist_ok=True)
+main = os.path.expanduser("~/.claude")
+DROP = {"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"}
+def write(path, data, mode):
+    with open(path + ".tmp", "w") as f: json.dump(data, f, indent=2); f.write("\n")
+    os.chmod(path + ".tmp", mode); os.replace(path + ".tmp", path)
+for name in ("settings.json", "settings.local.json"):
+    src, dst = os.path.join(main, name), os.path.join(cfg, name)
+    d = json.load(open(src))
+    if "env" in d:
+        d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
+    if "enabledPlugins" in d:
+        d["enabledPlugins"] = {k: v for k, v in d["enabledPlugins"].items() if not k.startswith("glm-plan")}
+    if os.path.exists(dst):
+        d["model"] = json.load(open(dst)).get("model", d.get("model"))
+    d["skillListingBudgetFraction"] = 0.03
+    write(dst, d, os.stat(src).st_mode & 0o777)
+mcp = json.load(open(os.path.expanduser("~/.claude.json"))).get("mcpServers", {})
+state = os.path.join(cfg, ".claude.json")
+if os.path.exists(state):
+    d = json.load(open(state))
+    if d.get("mcpServers") != mcp:
+        d["mcpServers"] = mcp; write(state, d, 0o600)
+PY
+
+for d in CLAUDE.md skills plugins; do
+  [ -e "$CFG/$d" ] || ln -s "$HOME/.claude/$d" "$CFG/$d"
+done
+[ -e "$CFG.json" ] || ln -s "$CFG/.claude.json" "$CFG.json"
+
+WORK="$HOME/.claude-mac/workspace"
+if [ "$PWD" = "$HOME" ]; then
+  mkdir -p "$WORK"
+  cd "$WORK"
+fi
+BASE="a-mac-$(basename "$PWD")"
+args=$(printf ' %q' "$@")
+
+cmd="exec env CLAUDE_CONFIG_DIR='$HOME/.claude-mac' \
+  ANTHROPIC_BASE_URL=http://localhost:11434 \
+  ANTHROPIC_AUTH_TOKEN=ollama \
+  ANTHROPIC_API_KEY= \
+  ANTHROPIC_DEFAULT_OPUS_MODEL=mac-opus \
+  ANTHROPIC_DEFAULT_SONNET_MODEL=mac-sonnet \
+  ANTHROPIC_DEFAULT_HAIKU_MODEL=mac-haiku \
+  GLM_HUD_NO_USAGE=1 \
+  '$BIN'$args"
+
+if [ -n "${TMUX:-}" ]; then
+  tmux new -d -A -s "$BASE" -c "$PWD" "$cmd"
+  if [ -n "${TMUX_PANE:-}" ]; then
+    tmux switch-client -c "$TMUX_PANE" -t "$BASE"
+  fi
+else
+  tmux new -A -s "$BASE" -c "$PWD" "$cmd"
+fi

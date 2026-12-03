@@ -16,14 +16,14 @@ macchine diverse.
 
 Tutto il resto è automatico:
 
-- secondo terminale sulla stessa cartella → secondo agente (`a-<cartella>-1`)
+- secondo terminale sulla stessa cartella → secondo agente (`a-<cartella>-2`)
 - riavvio del Mac → accendi, aspetti ~10 secondi, regola 3 (tmux resuscita le sessioni da solo)
 
 ```
 Warp (lavoro interattivo)          Mac (persistenza locale)
 ├─ cd progetto && claude  ────────► tmux server (demone, LaunchAgent al login)
 │   (funzione zsh trasparente)        ├─ a-<cartella>     agente 1
-│                                     ├─ a-<cartella>-1   agente 2 (parallelo)
+│                                     ├─ a-<cartella>-2   agente 2 (parallelo)
 │   chiudi il tab = detach            └─ continuum: auto-save 15' + auto-restore
 │                                     └─ reboot → panes ripartono con claude -c
 │

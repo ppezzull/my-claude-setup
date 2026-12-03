@@ -3,11 +3,11 @@
 # tab = detach (l'agente continua), al reboot il LaunchAgent + continuum
 # ripristinano tutto e il pane riparte con "claude -c" (contesto intatto).
 # v2: sessioni multiple sulla stessa cartella — se l'agente base ha già un
-# terminale attaccato, il prossimo "claude" crea a-<dir>-1, -2, ... (o si
+# terminale attaccato, il prossimo "claude" crea a-<dir>-2, -3, ... (o si
 # riattacca a uno libero). "claude" da solo continua a riportarti al TUO agente.
 # v3: "claude" lanciato DENTRO tmux (es. sessione main) non annida più tmux:
 # crea/riattacca detached e switcha il client attivo (per tornare: prefix ) ).
-# v4: se manca la base ma vivono a-<dir>-1, -2, ... vengono compattate verso il
+# v4: se manca la base ma vivono a-<dir>-2, -3, ... vengono compattate verso il
 # basso (il più vecchio torna a chiamarsi a-<dir>) e i loro seat sul bus seguono.
 claude() {
   local bin=$(command -v claude)
@@ -15,16 +15,16 @@ claude() {
   # fallback esplicito, altrimenti il pane parte con "claude: command not found"
   # nell'ambiente minimale di tmux (field-tested su crafthost 2026-11-17)
   [ -x "$bin" ] || bin="$HOME/.local/bin/claude"
-  local base="a-$(basename "$PWD")" s="" n=1
-  # v4: base mancante ma -1, -2, ... vivi → compatta verso il basso (-1 diventa
-  # base, -2 diventa -1, ...): l'agente più vecchio porta sempre il nome pulito
+  local base="a-$(basename "$PWD")" s="" n=2
+  # v4: base mancante ma -2, -3, ... vivi → compatta verso il basso (-2 diventa
+  # base, -3 diventa -2, ...): l'agente più vecchio porta sempre il nome pulito
   # e "claude" da solo torna da lui. Il seat sul bus nasce dal nome della sessione,
   # quindi i listener dei pidi rinominati si chiudono e un giro del watchdog li
   # riarma coi nomi nuovi.
-  if ! tmux has-session -t "=$base" 2>/dev/null && tmux has-session -t "=$base-1" 2>/dev/null; then
-    local bus="$HOME/.claude/data/inter-session" i=1 shifted=0 from to pid f lp
+  if ! tmux has-session -t "=$base" 2>/dev/null && tmux has-session -t "=$base-2" 2>/dev/null; then
+    local bus="$HOME/.claude/data/inter-session" i=2 shifted=0 from to pid f lp
     while tmux has-session -t "=$base-$i" 2>/dev/null; do
-      from="$base-$i"; to="$base-$((i-1))"; (( i == 1 )) && to="$base"
+      from="$base-$i"; to="$base-$((i-1))"; (( i == 2 )) && to="$base"
       # senza watchdog il seat resterebbe morto: meglio un nome vecchio ma vivo
       if [ -f "$bus/watchdog.sh" ]; then
         for pid in $(tmux list-panes -s -t "=$from" -F '#{pane_pid}' | while read -r pid; do echo "$pid"; pgrep -P "$pid"; done); do
@@ -59,4 +59,7 @@ claude() {
     tmux new -A -s "$s" -c "$PWD" "$bin $*"
   fi
 }
+# v5 (2026-11-28): la numerazione parte da 2. La base e' il primo agente, il
+# secondo e' a-<dir>-2 (prima nasceva come -1). Le sessioni -1 gia' aperte con
+# la numerazione vecchia restano come sono.
 # <<< agent persistenti <<<
