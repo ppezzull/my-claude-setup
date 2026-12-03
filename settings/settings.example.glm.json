@@ -115,7 +115,6 @@
     "glm-plan-bug@zai-coding-plugins": true,
     "openzeppelin-skills@openzeppelin-skills": false,
     "warp@claude-code-warp": true,
-    "inter-session@inter-session": true,
     "auto-approve@faigh-tools": true,
     "cctop@cctop": true,
     "interserver@interserver": true
@@ -133,12 +132,6 @@
         "repo": "warpdotdev/claude-code-warp"
       }
     },
-    "inter-session": {
-      "source": {
-        "source": "git",
-        "url": "https://github.com/yilunzhang/claude-code-inter-session.git"
-      }
-    },
     "faigh-tools": {
       "source": {
         "source": "github",
@@ -154,7 +147,7 @@
     "interserver": {
       "source": {
         "source": "github",
-        "repo": "craftale-agency/interserver"
+        "repo": "ppezzull/interserver"
       }
     }
   },

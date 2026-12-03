@@ -174,16 +174,21 @@ if [ "$TIER" = "full" ]; then
   # watchdog con seat name reale (sessione tmux / cwd Warp), vedi bus/README.md
   BUSDIR="$HOME/.claude/data/inter-session"
   mkdir -p "$BUSDIR"
-  # il repo e' la fonte: aggiorna SEMPRE il watchdog installato (il vecchio
-  # "aggiornalo a mano" ha lasciato versioni stale in giro per la flotta per
-  # settimane). Backup della versione precedente solo se diversa.
-  if [ -f "$BUSDIR/watchdog.sh" ] && ! cmp -s bus/watchdog.sh "$BUSDIR/watchdog.sh"; then
-    cp "$BUSDIR/watchdog.sh" "$BUSDIR/watchdog.sh.old"
-    echo "    watchdog aggiornato (backup .old)"
+  # la fonte e' il plugin interserver@interserver (ppezzull/interserver):
+  # aggiorna SEMPRE gli script installati da li' (backup .old solo se diversi).
+  SCRIPTS=$( (ls -d "$HOME"/.claude/plugins/cache/*/interserver/*/scripts 2>/dev/null | sort -V | tail -1) )
+  if [ -z "$SCRIPTS" ]; then
+    echo "    plugin interserver assente: claude plugin marketplace add ppezzull/interserver && claude plugin install interserver@interserver"
+  else
+    for s in watchdog.sh inbox.py sync.py notify.sh; do
+      if [ -f "$BUSDIR/$s" ] && ! cmp -s "$SCRIPTS/$s" "$BUSDIR/$s"; then
+        cp "$BUSDIR/$s" "$BUSDIR/$s.old"; echo "    $s aggiornato (backup .old)"
+      fi
+      cp "$SCRIPTS/$s" "$BUSDIR/$s"
+    done
   fi
-  cp bus/watchdog.sh "$BUSDIR/watchdog.sh"
-  # marker della spoke per il lane keepalive del watchdog: senza questo file
-  # la lane morta NON viene riavviata (silenzioso). --hub <ip> al primo setup.
+  # marker della spoke: con questo file il server.py del plugin fa da lane verso
+  # l'hub invece di un hub-isola, e il watchdog tiene viva la lane. --hub <ip> al primo setup.
   if [ -n "$HUBIP" ]; then
     echo "$HUBIP" > "$BUSDIR/hub-endpoint"
     echo "    hub-endpoint: $HUBIP"
@@ -199,7 +204,7 @@ if [ "$TIER" = "full" ]; then
   fi
   # auto-start plugin OFF: senza nome genererebbe seat-NNNNN anonimi;
   # la connessione automatica la garantisce il watchdog (max 4 min), col nome reale
-  AUTOSTART=$(ls -d "$HOME"/.claude/plugins/cache/inter-session/inter-session/*/skills/inter-session/bin/auto_start.py 2>/dev/null | sort -V | tail -1)
+  AUTOSTART=$(ls -d "$HOME"/.claude/plugins/cache/*/interserver/*/skills/inter-session/bin/auto_start.py 2>/dev/null | sort -V | tail -1)
   if [ -n "$AUTOSTART" ]; then
     python3 "$AUTOSTART" --off >/dev/null 2>&1 && echo "    plugin auto-start OFF (lazy)"
   fi

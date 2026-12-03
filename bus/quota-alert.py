@@ -27,7 +27,7 @@ THRESHOLDS = (80, 90, 100)
 TARGET = os.environ.get("QUOTA_ALERT_TARGET", "craftlead")
 MAINTENANCE_JOB = "f685d8d7"  # seat "maintenance" (vedi BG_SEATS in watchdog.sh)
 STATE = Path.home() / ".inter-session" / "quota-alert.state"
-BIN = sorted(glob.glob(str(Path.home() / ".claude/plugins/cache/inter-session/*/*/skills/inter-session/bin")))[-1]
+BIN = sorted(glob.glob(str(Path.home() / ".claude/plugins/cache/*/interserver/*/skills/inter-session/bin")))[-1]
 LABELS = {"TOKENS_LIMIT": "finestra 5h", "TIME_LIMIT": "mensile MCP"}
 
 
