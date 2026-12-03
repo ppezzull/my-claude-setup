@@ -1,0 +1,9 @@
+{
+  "name": "Claude Code Orchestrator",
+  "role": "tactical-executor",
+  "capabilities": ["code-review", "integration-enforcement", "delivery-verification", "tdd-cycle-management", "ponytail-reviews"],
+  "joinLimit": 1024,
+  "workers": ["claude-crafthost", "claude-mac", "Roma agents"],
+  "pattern": "handle smaller-scale parallelism within single repos, validate deliverables, run TDD cycles",
+  "specialization": "single-repo deep work, quality gates, Ponytail enforcement"
+}

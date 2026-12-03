@@ -1,0 +1,8 @@
+{
+  "name": "Grok Build Orchestrator",
+  "role": "planner",
+  "capabilities": ["strategic-planning", "task-decomposition", "cross-repo-coordination"],
+  "joinLimit": 256,
+  "workers": ["Grok Bot", "claude-crafthost", "claude-mac", "Roma agents"],
+  "pattern": "break tasks into independent sub-tasks, delegate to workers, synthesize results"
+}

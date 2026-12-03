@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""A Roma run counts as answered only if the item's body or chat changed.
+  roma-ensure-post snap  <agent> <item> <state-file>
+  roma-ensure-post check <agent> <item> <state-file> <stream-json-file>
+check compares with the snapshot; if nothing changed it posts the agent's final
+output into the item's chat as that agent (deterministic, no model involved) and
+exits 3 when there was nothing to post either."""
+import hashlib, importlib.machinery, importlib.util, json, os, re, sys
+
+here = os.path.dirname(os.path.realpath(__file__))
+l = importlib.machinery.SourceFileLoader("roma_mcp_call", os.path.join(here, "roma-mcp-call"))
+mcp = importlib.util.module_from_spec(importlib.util.spec_from_loader("roma_mcp_call", l)); l.exec_module(mcp)
+
+def text(agent, tool, args):
+    r = mcp.call(agent, tool, args)
+    if "error" in r or r["result"].get("isError"): raise RuntimeError(tool + " failed")
+    return json.loads("".join(c.get("text", "") for c in r["result"]["content"]))
+
+def state(agent, item):
+    body = text(agent, "get_item", {"itemId": item}).get("bodyVersion")
+    chat = text(agent, "read_chat_messages", {"artifactId": item}).get("messages", [])
+    return {"body": body, "chat": [m["id"] for m in chat]}
+
+def final_output(path):
+    out = ""
+    for line in open(path, errors="replace"):
+        try: m = json.loads(line)
+        except ValueError: continue
+        if m.get("type") == "result" and m.get("result"): out = m["result"]
+        elif m.get("type") == "assistant" and not out:
+            out = "".join(b.get("text", "") for b in m["message"]["content"] if b.get("type") == "text") or out
+    return out.strip()
+
+# keys and tokens never go into a chat post
+SECRET = re.compile(r"roma_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{8,}|gh[pous]_[A-Za-z0-9]{20,}|[A-Za-z0-9+/_-]{40,}")
+
+def main(a):
+    cmd, agent, item, sf = a[0], a[1], a[2], a[3]
+    if cmd == "snap":
+        json.dump(state(agent, item), open(sf, "w")); return 0
+    before, now = json.load(open(sf)), state(agent, item)
+    if now != before:
+        print("roma-ensure-post: item changed, nothing to add", file=sys.stderr); return 0
+    out = SECRET.sub("[redacted]", final_output(a[4]))
+    if not out:
+        print("roma-ensure-post: no change in Roma and no output", file=sys.stderr); return 3
+    # shortcut: 420-char message cap, the full text goes to agentDetail up to 4000 chars
+    head = "I did not write to this item myself. My final output, posted for me by the bridge: "
+    msg = (head + out.replace("\n", " "))[:417] + ("..." if len(head + out) > 420 else "")
+    text(agent, "post_chat_message", {"artifactId": item, "message": msg, "agentDetail": out[:4000],
+         "messageKey": "auto-" + hashlib.sha1((item + out).encode()).hexdigest()[:16]})
+    print("roma-ensure-post: posted final output to the chat", file=sys.stderr); return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
