@@ -1,9 +1,11 @@
 # tmux — persistenza degli agenti
 
 Il server tmux è un demone: gli agenti non vivono nel terminale. Il LaunchAgent
-lo avvia al login; `continuum` salva tutto ogni 15 minuti e lo ripristina al
-boot del server; `resurrect` mappa il processo `claude` su `claude -c` così
-ogni pane riprende la conversazione.
+lo avvia al login; `continuum` salva tutto ogni 15 minuti. Il restore automatico
+è **spento** (2026-12-05): al login non riparte nessun agente, nascono quando lanci
+`claude` nella cartella (per riprendere la conversazione: `claude -c`). Per
+ripristinare tutto a mano: `prefix C-r`, o `@continuum-restore 'on'`.
+`resurrect` mappa il processo `claude` su `claude -c` quando ripristini.
 
 ## File
 
@@ -17,7 +19,7 @@ ogni pane riprende la conversazione.
 
 ```bash
 tmux ls                                  # server vivo
-tmux show -gv @continuum-restore         # on
+tmux show -gv @continuum-restore         # off (lazy restore)
 # dentro una sessione:
 command -v npx && echo "MCP ok"          # PATH buono
 ```
