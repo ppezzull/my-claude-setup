@@ -57,6 +57,10 @@ cd my-claude-setup
 ./install.sh        # medium + anthropic (default)
 ```
 
+### Tools Documentation
+
+See [`docs/tools.md`](docs/tools.md) for reference on installed utilities like `markitdown`.
+
 **Tier** (quanto installare):
 
 | Tier | Cosa ottieni |
@@ -77,6 +81,16 @@ esistente punta a GLM, sceglie `glm`; altrimenti `anthropic`. Forzare:
 `./install.sh --glm` oppure `make medium ARGS=--glm`.
 
 L'installer è **idempotente**: rilanciarlo non rompe nulla.
+
+### markitdown (microsoft/markitdown)
+
+Isolated PDF-to-Markdown converter via uvx:
+
+```bash
+uvx --from 'markitdown[pdf]' markitdown document.pdf > document.md
+```
+
+No repo clone needed — runs as isolated CLI. See [`docs/tools.md`](docs/tools.md).
 
 **Plugin installati**: [ponytail](https://github.com/DietrichGebert/ponytail)
 (scrive solo il codice che serve: `/ponytail lite|full|ultra|off` per il livello).
@@ -106,3 +120,23 @@ Shortcut: `make minimal | medium | full | verify | update`
 - Secret solo come riferimento al gestore, mai valori nei file
 - Fork > upstream quando l'upstream manca di funzioni
 - Il bus e l'HUD vivono nei loro repo; qui c'è la colla
+
+---
+
+## Git Status (post-push)
+
+**Pushed:**
+- **origin/main**: `fc65a3c` (claude-local) - latest commit includes `DROP_MCP=edits` and `DROP_PLUGINS='atlassian context7 ecc forge-skills playwright'`
+- **origin/master**: `f4ddbf1` - includes orchestrator configs
+
+**Local untracked:**
+- `agents/orchestrators/` - orchestrator configs for multi-agent setup (not pushed)
+- `docs/agents/` - agent documentation (not pushed)
+
+### Recent commits on my-claude-setup
+
+After push:
+1. `f4ddbf1` Adds orchestrator configs and Roma post helpers (local, not pushed)
+2. `3275943` docs(claude-local): update session numbering and light mode docs (2026-11-27) ← pushed
+
+The untracked `agents/orchestrators/` and `docs/agents/` folders are documentation debt - they define a second orchestrator concept that conflicts with the plan (Grok Bot is the only coordinator for this setup).
