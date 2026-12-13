@@ -57,10 +57,6 @@ cd my-claude-setup
 ./install.sh        # medium + anthropic (default)
 ```
 
-### Tools Documentation
-
-See [`docs/tools.md`](docs/tools.md) for reference on installed utilities like `markitdown`.
-
 **Tier** (quanto installare):
 
 | Tier | Cosa ottieni |
@@ -81,23 +77,6 @@ esistente punta a GLM, sceglie `glm`; altrimenti `anthropic`. Forzare:
 `./install.sh --glm` oppure `make medium ARGS=--glm`.
 
 L'installer è **idempotente**: rilanciarlo non rompe nulla.
-
-### markitdown (microsoft/markitdown)
-
-Isolated PDF-to-Markdown converter via uvx:
-
-```bash
-uvx --from 'markitdown[pdf]' markitdown document.pdf > document.md
-```
-
-No repo clone needed — runs as isolated CLI. See [`docs/tools.md`](docs/tools.md).
-
-### Due script `claude-mac` (diversi e va bene così)
-
-- `bin/claude-mac` in questo repo: runner standalone per modelli Ollama locali
-  (glm-*, gemma). È la fonte di verità di questo script.
-- `~/.local/bin/claude-mac`: wrapper personale che delega a `claude-crafthost`.
-  Non è una copia del primo: non "sincronizzarli".
 
 **Plugin installati**: [ponytail](https://github.com/DietrichGebert/ponytail)
 (scrive solo il codice che serve: `/ponytail lite|full|ultra|off` per il livello).
