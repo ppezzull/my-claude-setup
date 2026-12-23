@@ -21,18 +21,261 @@ def state(agent, item):
     chat = text(agent, "read_chat_messages", {"artifactId": item}).get("messages", [])
     return {"body": body, "chat": [m["id"] for m in chat]}
 
+CMD_ONLY = re.compile(
+    r"^(sheets-fmt|oralpro-(?:crm-unique|fix-report|roma-risultati)|sheets-set)\b"
+)
+
+
+def tool_result_text(part):
+    c = part.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return "".join(
+            x.get("text", "") if isinstance(x, dict) else str(x) for x in c
+        )
+    return str(c or "")
+
+
+def chat_from_oralpro_helper(path):
+    """Last successful oralpro-roma-risultati stdout, as a human one-liner."""
+    uses = {}
+    last_chat = ""
+    for line in open(path, errors="replace"):
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        msg = m.get("message") or {}
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                cmd = str((part.get("input") or {}).get("command") or "").strip()
+                tok = cmd.split()[0].rsplit("/", 1)[-1] if cmd else ""
+                if tok == "oralpro-roma-risultati" and part.get("id"):
+                    uses[str(part["id"])] = cmd
+            if part.get("type") != "tool_result" or part.get("is_error"):
+                continue
+            if str(part.get("tool_use_id") or "") not in uses:
+                continue
+            raw = tool_result_text(part).strip()
+            if "Exit code" in raw[:40]:
+                continue
+            obj = None
+            start = raw.find("{")
+            if start >= 0:
+                try:
+                    obj = json.loads(raw[start:])
+                except ValueError:
+                    obj = None
+            if isinstance(obj, dict) and obj.get("chat"):
+                last_chat = str(obj["chat"])
+            elif isinstance(obj, dict) and obj.get("rows"):
+                bits = [
+                    f"F {r.get('f_nov')}/{r.get('f_dic')} {r.get('verdetto')}"
+                    for r in obj["rows"]
+                    if isinstance(r, dict)
+                ]
+                if bits:
+                    last_chat = "Lettura: " + "; ".join(bits) + "."
+    return last_chat.strip()
+
+
 def final_output(path):
+    helper = chat_from_oralpro_helper(path)
+    if helper:
+        return helper
     out = ""
     for line in open(path, errors="replace"):
-        try: m = json.loads(line)
-        except ValueError: continue
-        if m.get("type") == "result" and m.get("result"): out = m["result"]
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("type") == "result" and m.get("result"):
+            out = m["result"]
         elif m.get("type") == "assistant" and not out:
-            out = "".join(b.get("text", "") for b in m["message"]["content"] if b.get("type") == "text") or out
-    return out.strip()
+            out = "".join(
+                b.get("text", "")
+                for b in m["message"]["content"]
+                if b.get("type") == "text"
+            ) or out
+    out = out.strip()
+    if CMD_ONLY.match(out.replace("\n", " ").strip()):
+        return ""
+    return out
 
 # keys and tokens never go into a chat post
+SHEET_ID = re.compile(r"[A-Za-z0-9_-]{40,50}")
 SECRET = re.compile(r"roma_[A-Za-z0-9]+|sk-[A-Za-z0-9_-]{8,}|gh[pous]_[A-Za-z0-9]{20,}|[A-Za-z0-9+/_-]{40,}")
+
+
+def redact(text):
+    """Redact secrets, but keep Google Sheet IDs (40-50 chars, upper + lower + digit, no + or /)."""
+    def keep_or_hide(m):
+        tok = m.group(0)
+        if (SHEET_ID.fullmatch(tok) and ("-" in tok or "_" in tok) and any(c.isdigit() for c in tok)
+                and any(c.isupper() for c in tok) and any(c.islower() for c in tok)):
+            return tok
+        return "[redacted]"
+    return SECRET.sub(keep_or_hide, text)
+
+SHEET_TOOLS = ("sheets-fmt", "oralpro-crm-unique", "oralpro-fix-report", "sheets-set")
+
+
+def _cmd_info(cmd):
+    parts = cmd.strip().split()
+    if not parts:
+        return "", "", ""
+    name = parts[0].rsplit("/", 1)[-1]
+    sid = ""
+    for tok in parts[1:]:
+        t = tok.strip("'\"")
+        if SHEET_ID.fullmatch(t):
+            sid = t
+            break
+    rng = ""
+    m = re.search(r"'([^']*![^']*)'|\"([^\"]*![^\"]*)\"|\b(\S+![A-Z]+\d+(?::[A-Z]+\d+)?)", cmd)
+    if m:
+        rng = next(g for g in m.groups() if g)
+    return name + (" --write" if "--write" in parts else ""), sid, rng
+
+
+def sheet_runs(path):
+    """Sheet commands of this run, in order: (tool, sid, range, ok, text)."""
+    uses, runs = {}, []
+    try:
+        lines = open(path, errors="replace").read().splitlines()
+    except OSError:
+        return runs
+    for line in lines:
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        msg = m.get("message") if isinstance(m.get("message"), dict) else m
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "tool_use" and part.get("name") == "Bash":
+                cmd = str((part.get("input") or {}).get("command") or "")
+                info = _cmd_info(cmd)
+                if info[0].split() and info[0].split()[0] in SHEET_TOOLS and part.get("id"):
+                    uses[str(part["id"])] = info
+            elif part.get("type") == "tool_result" and str(part.get("tool_use_id") or "") in uses:
+                tool, sid, rng = uses[str(part["tool_use_id"])]
+                raw = tool_result_text(part).strip()
+                ok = not part.get("is_error") and "Exit code" not in raw[:40]
+                runs.append((tool, sid, rng, ok, raw))
+    return runs
+
+
+def _short_title(title):
+    t = re.sub(r"^\s*COPIA LIVE\s*-\s*", "", title or "").strip()
+    t = re.split(r"\s+-\s+", t)[0].strip()
+    return t[:40]
+
+
+def _parse_json(raw):
+    for opener in "{[":
+        start = raw.find(opener)
+        if start >= 0:
+            try:
+                return json.JSONDecoder().raw_decode(raw[start:])[0]
+            except ValueError:
+                continue
+    return None
+
+
+def compact_fmt(txt):
+    """Keep the dated summary clauses of a Confronto cell; fall back to the start."""
+    parts = re.findall(
+        r"(20\d\d-\d\d): originale (\d+) uguali, (\d+) quasi, (\d+) diversi"
+        r"\s*\u2192\s*nuova versione (\d+) uguali, (\d+) quasi, (\d+) diversi"
+        r"(?:\s*\(effettivo (\d+) uguali, (\d+) quasi, (\d+) diversi\))?",
+        txt,
+    )
+    upd = re.search(r"Aggiornato il (\d\d/\d\d(?:/\d{4})?)(?: alle (\d\d:\d\d))?", txt)
+    if parts:
+        out = []
+        for g in parts:
+            bit = f"{g[0][5:]}: orig {g[1]}/{g[2]}/{g[3]}, nuova {g[4]}/{g[5]}/{g[6]}"
+            if g[7]:
+                bit += f", eff {g[7]}/{g[8]}/{g[9]}"
+            out.append(bit)
+        head = ""
+        if upd:
+            head = "agg. " + upd.group(1) + ((" " + upd.group(2)) if upd.group(2) else "") + "; "
+        return head + "; ".join(out) + " (uguali/quasi/diversi)"
+    return txt if len(txt) <= 220 else txt[:217] + "..."
+
+
+def summarize_runs(runs):
+    """(short lines for the chat message, full lines for agentDetail)."""
+    short, full, seen = [], [], {}
+    for tool, sid, rng, ok, raw in runs:
+        seen[(tool, sid, rng)] = (ok, raw)
+    for (tool, sid, rng), (ok, raw) in seen.items():
+        base = tool.split()[0]
+        if not ok:
+            err = " ".join(raw.split())[:160]
+            short.append(f"{tool} {sid}: ERRORE {err}")
+            full.append(f"{tool} {sid} {rng}: ERRORE {' '.join(raw.split())}")
+            continue
+        if base == "oralpro-fix-report":
+            obj = _parse_json(raw)
+            if isinstance(obj, dict):
+                name = _short_title(str(obj.get("title") or "")) or sid
+                bits = [f"F {obj.get('f_nov')}/{obj.get('f_dic')}",
+                        f"unique {obj.get('unique_nov')}/{obj.get('unique_dic')}",
+                        f"verdetto {obj.get('verdetto')}"]
+                if "--write" in tool or obj.get("wrote"):
+                    bits.append("wrote " + json.dumps(obj.get("wrote"), ensure_ascii=False))
+                short.append(f"{name}: " + ", ".join(bits) + ".")
+                full.append(f"oralpro-fix-report {sid} ({obj.get('title', '')}): " + ", ".join(bits)
+                            + f", can_write {obj.get('can_write')}, skip " + json.dumps(obj.get("skip"), ensure_ascii=False)
+                            + ", wrote " + json.dumps(obj.get("wrote"), ensure_ascii=False))
+                continue
+        if base == "sheets-fmt":
+            obj = _parse_json(raw)
+            txt = ""
+            if isinstance(obj, list):
+                txt = " | ".join(str(c) for row in obj if isinstance(row, list) for c in row)
+            txt = " ".join((txt or raw).split())
+            label = rng or f"fmt {sid}"
+            short.append(f"{label}: {compact_fmt(txt)}")
+            full.append(f"sheets-fmt {sid} {rng}: {txt}")
+            continue
+        txt = " ".join(raw.split())
+        short.append(f"{tool} {sid}: {txt[:200]}")
+        full.append(f"{tool} {sid}: {txt}")
+    return short, full
+
+
+def fit(lines, limit):
+    out = ""
+    for i, ln in enumerate(lines):
+        cand = (out + "\n" + ln) if out else ln
+        if len(cand) <= limit:
+            out = cand
+            continue
+        rest = len(lines) - i
+        note = f"\n(testo tagliato: {rest} righe non intere)"
+        room = limit - len(out) - len(note) - (1 if out else 0)
+        if room > 40:
+            out = (out + "\n" if out else "") + ln[: room - 3] + "..."
+        if len(out) + len(note) <= limit:
+            out += note
+        break
+    return out
+
+
 
 def main(a):
     cmd, agent, item, sf = a[0], a[1], a[2], a[3]
@@ -41,14 +284,32 @@ def main(a):
     before, now = json.load(open(sf)), state(agent, item)
     if now != before:
         print("roma-ensure-post: item changed, nothing to add", file=sys.stderr); return 0
-    out = SECRET.sub("[redacted]", final_output(a[4]))
-    if not out:
+    out = redact(final_output(a[4]))
+    short, full = summarize_runs(sheet_runs(a[4]))
+    if not out and not short:
         print("roma-ensure-post: no change in Roma and no output", file=sys.stderr); return 3
-    # shortcut: 420-char message cap, the full text goes to agentDetail up to 4000 chars
-    head = "I did not write to this item myself. My final output, posted for me by the bridge: "
-    msg = (head + out.replace("\n", " "))[:417] + ("..." if len(head + out) > 420 else "")
-    text(agent, "post_chat_message", {"artifactId": item, "message": msg, "agentDetail": out[:4000],
-         "messageKey": "auto-" + hashlib.sha1((item + out).encode()).hexdigest()[:16]})
+    # 420-char message cap. When the run executed sheet commands, the message carries
+    # their results: the model's final text often leaves them out or is cut mid-table.
+    # Roma stores agentDetail only up to about 680 chars, so it gets the command
+    # results first, then the model's final text.
+    detail_parts = []
+    if full:
+        detail_parts.append("Risultati dei comandi di questo giro:\n" + "\n".join(full))
+    if out:
+        detail_parts.append(("Risposta finale del worker:\n" if full else "") + out)
+    detail = redact("\n\n".join(detail_parts))
+    if short:
+        head = "Risultati del giro, dai comandi eseguiti (pubblicati dal bridge):\n"
+        msg = head + fit([redact(x) for x in short], 420 - len(head))
+    else:
+        head = "I did not write to this item myself. My final output, posted for me by the bridge: "
+        flat = out.replace("\n", " ")
+        msg = (head + flat)[:417] + ("..." if len(head + flat) > 420 else "")
+    args = {"artifactId": item, "message": msg[:420],
+            "messageKey": "auto-" + hashlib.sha1((item + detail).encode()).hexdigest()[:16]}
+    if detail:
+        args["agentDetail"] = detail[:4000]
+    text(agent, "post_chat_message", args)
     print("roma-ensure-post: posted final output to the chat", file=sys.stderr); return 0
 
 if __name__ == "__main__":
