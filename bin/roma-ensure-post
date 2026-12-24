@@ -4,7 +4,8 @@
   roma-ensure-post check <agent> <item> <state-file> <stream-json-file>
 check compares with the snapshot; if nothing changed it posts the agent's final
 output into the item's chat as that agent (deterministic, no model involved) and
-exits 3 when there was nothing to post either."""
+exits 3 when there was nothing to post either. A reply longer than Roma's 420-char
+message cap is posted as sequential parts "(parte i/n)", never cut."""
 import hashlib, importlib.machinery, importlib.util, json, os, re, sys
 
 here = os.path.dirname(os.path.realpath(__file__))
@@ -258,23 +259,58 @@ def summarize_runs(runs):
     return short, full
 
 
-def fit(lines, limit):
-    out = ""
-    for i, ln in enumerate(lines):
-        cand = (out + "\n" + ln) if out else ln
-        if len(cand) <= limit:
-            out = cand
-            continue
-        rest = len(lines) - i
-        note = f"\n(testo tagliato: {rest} righe non intere)"
-        room = limit - len(out) - len(note) - (1 if out else 0)
-        if room > 40:
-            out = (out + "\n" if out else "") + ln[: room - 3] + "..."
-        if len(out) + len(note) <= limit:
-            out += note
-        break
-    return out
+MSG_LIMIT = 420  # Roma chat message cap
 
+
+def _split_long(line, limit):
+    """Split one line longer than limit, at the last space that fits (hard cut if none)."""
+    pieces = []
+    rest = line
+    while len(rest) > limit:
+        cut = rest.rfind(" ", 1, limit + 1)
+        if cut <= 0:
+            pieces.append(rest[:limit])
+            rest = rest[limit:]
+        else:
+            pieces.append(rest[:cut])
+            rest = rest[cut + 1:]
+    pieces.append(rest)
+    return pieces
+
+
+def chunk(text, limit=MSG_LIMIT):
+    """Split text into sequential parts of at most limit chars.
+
+    Breaks at line boundaries first, then at spaces inside a line that is itself
+    longer than limit. No line is dropped. With more than one part, each part
+    starts with "(parte i/n)".
+    """
+    def pack(lim):
+        units = []
+        for line in text.split("\n"):
+            units.extend(_split_long(line, lim))
+        parts, cur = [], None
+        for piece in units:
+            if cur is None:
+                cur = piece
+            elif len(cur) + 1 + len(piece) <= lim:
+                cur = cur + "\n" + piece
+            else:
+                parts.append(cur)
+                cur = piece
+        parts.append(cur if cur is not None else "")
+        return parts
+
+    if len(text) <= limit:
+        return [text]
+    n = 2
+    while True:
+        parts = pack(limit - len("(parte %d/%d)\n" % (n, n)))
+        if len(parts) <= n:
+            break
+        n = len(parts)
+    total = len(parts)
+    return ["(parte %d/%d)\n%s" % (i, total, part) for i, part in enumerate(parts, 1)]
 
 
 def main(a):
@@ -300,16 +336,22 @@ def main(a):
     detail = redact("\n\n".join(detail_parts))
     if short:
         head = "Risultati del giro, dai comandi eseguiti (pubblicati dal bridge):\n"
-        msg = head + fit([redact(x) for x in short], 420 - len(head))
+        body = head + "\n".join(redact(x) for x in short)
     else:
         head = "I did not write to this item myself. My final output, posted for me by the bridge: "
-        flat = out.replace("\n", " ")
-        msg = (head + flat)[:417] + ("..." if len(head + flat) > 420 else "")
-    args = {"artifactId": item, "message": msg[:420],
-            "messageKey": "auto-" + hashlib.sha1((item + detail).encode()).hexdigest()[:16]}
-    if detail:
-        args["agentDetail"] = detail[:4000]
-    text(agent, "post_chat_message", args)
+        body = head + out
+    # Roma caps a chat message at 420 chars. Longer replies go out as sequential
+    # posts "(parte i/n)", split at line or word boundaries, so no row is lost.
+    msgs = chunk(body, MSG_LIMIT)
+    base_key = "auto-" + hashlib.sha1((item + detail).encode()).hexdigest()[:16]
+    for i, msg in enumerate(msgs, 1):
+        if len(msg) > MSG_LIMIT:
+            raise RuntimeError("chunk %d longer than %d" % (i, MSG_LIMIT))
+        args = {"artifactId": item, "message": msg,
+                "messageKey": base_key if len(msgs) == 1 else "%s-%d" % (base_key, i)}
+        if detail and i == 1:
+            args["agentDetail"] = detail[:4000]
+        text(agent, "post_chat_message", args)
     print("roma-ensure-post: posted final output to the chat", file=sys.stderr); return 0
 
 if __name__ == "__main__":
