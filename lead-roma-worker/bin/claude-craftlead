@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# claude-craftlead: profilo managed agent CraftLead (DEVE-32 Fase A).
+# Shell sottile sopra la logica di my-claude-setup/bin/claude-local:
+# stessa rigenerazione di settings da ~/.claude (senza env del provider),
+# stesso turno leggero (CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1 + tool esclusi),
+# ma CLAUDE_CONFIG_DIR dedicato ~/.claude-craftlead. Non tocca ~/.claude,
+# ~/.claude.json ne' gli altri profili.
+#
+# Differenze volute rispetto a claude-local:
+# - CLAUDE.md dedicato e skills scelte (symlink), non quelli principali.
+# - MCP del profilo da ~/.claude-craftlead/mcp-profile.json (Roma, Brain,
+#   CraftLead read-only, Odysseus, web-reader, zai-mcp-server), non la copia
+#   degli MCP globali.
+# - Modello Qwen 3.5 via AI_BASE_URL e AI_MODEL (nomi env dello stack CraftLead).
+#   Se non sono nell'ambiente, legge solo quei due nomi da
+#   CraftLead srcs/requirements/frontend/.env.local. Il token del proxy viene
+#   dal portachiavi (servizio claude-local-proxy) se AI_API_KEY non e' impostata.
+# - Con -p/--print (headless, bridge e test) esegue claude direttamente, senza tmux.
+#
+# Uso: claude-craftlead [--check] [argomenti di claude...]
+set -euo pipefail
+
+CFG="$HOME/.claude-craftlead"
+BIN="$HOME/.local/bin/claude"
+SELF="${BASH_SOURCE[0]}"
+while [ -L "$SELF" ]; do
+  D="$(cd "$(dirname "$SELF")" && pwd)"
+  SELF="$(readlink "$SELF")"
+  [[ $SELF != /* ]] && SELF="$D/$SELF"
+done
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"   # .../lead-roma-worker
+PROFILE_SRC="$ROOT/profile"
+ENV_FILE="${CRAFTLEAD_ENV_FILE:-$HOME/Desktop/Craftale/internal/CraftLead/srcs/requirements/frontend/.env.local}"
+
+mkdir -p "$CFG/bin" "$CFG/skills" "$CFG/workspace"
+
+# settings rigenerati dalla config principale, senza cio' che punta al provider.
+python3 - "$CFG" <<'PY'
+import json, os, sys
+cfg = sys.argv[1]
+main = os.path.expanduser("~/.claude")
+DROP = {"CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+        "CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"}
+def write(path, data, mode):
+    with open(path + ".tmp", "w") as f: json.dump(data, f, indent=2); f.write("\n")
+    os.chmod(path + ".tmp", mode); os.replace(path + ".tmp", path)
+for name in ("settings.json", "settings.local.json"):
+    src, dst = os.path.join(main, name), os.path.join(cfg, name)
+    d = json.load(open(src))
+    if "env" in d:
+        d["env"] = {k: v for k, v in d["env"].items() if not k.startswith("ANTHROPIC_") and k not in DROP}
+    # I plugin portano skill e MCP propri: fuori budget per un modello da 32k.
+    if "enabledPlugins" in d:
+        d["enabledPlugins"] = {k: False for k in d["enabledPlugins"]}
+    d["skillListingBudgetFraction"] = 0.03
+    write(dst, d, 0o600)
+PY
+
+# CLAUDE.md dedicato e relay Brain, copiati dal repo (il repo e' la fonte).
+cp "$PROFILE_SRC/CLAUDE.md" "$CFG/CLAUDE.md"
+cp "$ROOT/bin/brain-mcp-relay" "$CFG/bin/brain-mcp-relay"
+chmod 700 "$CFG/bin/brain-mcp-relay"
+[ -f "$CFG/mcp-profile.json" ] || cp "$PROFILE_SRC/mcp-profile.json" "$CFG/mcp-profile.json"
+chmod 600 "$CFG/mcp-profile.json"
+
+# MCP del profilo nello stato del config dir.
+python3 - "$CFG" <<'PY'
+import json, os, sys
+cfg = sys.argv[1]
+mcp = json.load(open(os.path.join(cfg, "mcp-profile.json"))).get("mcpServers", {})
+state = os.path.join(cfg, ".claude.json")
+d = json.load(open(state)) if os.path.exists(state) else {}
+if d.get("mcpServers") != mcp:
+    d["mcpServers"] = mcp
+    with open(state + ".tmp", "w") as f: json.dump(d, f, indent=2)
+    os.chmod(state + ".tmp", 0o600); os.replace(state + ".tmp", state)
+PY
+[ -e "$CFG.json" ] || [ -L "$CFG.json" ] || ln -s "$CFG/.claude.json" "$CFG.json"
+
+# Skills: scelte, in symlink. Le due proprie del profilo vengono dal repo.
+V="$HOME/Desktop/Craftale/internal/obsidian-craftale-brain/.claude/skills"
+link_skill() { # nome sorgente
+  local dst="$CFG/skills/$1"
+  if [ -L "$dst" ] || [ ! -e "$dst" ]; then ln -sfn "$2" "$dst"; fi
+}
+for s in lead-approach humanizer unslop human-writing; do link_skill "$s" "$HOME/.claude/skills/$s"; done
+for s in client-email cold-email cold-email-deliverability brain; do link_skill "$s" "$V/$s"; done
+for s in find-leads proposte; do link_skill "$s" "$PROFILE_SRC/skills/$s"; done
+
+# Modello: AI_BASE_URL e AI_MODEL.
+read_env_name() {
+  [ -f "$ENV_FILE" ] || return 0
+  awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$ENV_FILE" | tr -d '"'"'"
+}
+AI_BASE_URL="${AI_BASE_URL:-$(read_env_name AI_BASE_URL)}"
+AI_MODEL="${AI_MODEL:-$(read_env_name AI_MODEL)}"
+[ -n "$AI_BASE_URL" ] && [ -n "$AI_MODEL" ] || { echo "claude-craftlead: AI_BASE_URL o AI_MODEL mancanti" >&2; exit 1; }
+# L'endpoint Anthropic-compatibile del proxy e' la radice: togli un /v1 finale.
+ANTH_BASE="${AI_BASE_URL%/}"; ANTH_BASE="${ANTH_BASE%/v1}"
+
+if [ "${1:-}" = "--check" ]; then
+  echo "cfg=$CFG base=$ANTH_BASE model=$AI_MODEL"
+  echo "claude_md=$CFG/CLAUDE.md ($(wc -c < "$CFG/CLAUDE.md" | tr -d ' ') bytes)"
+  echo "skills: $(ls "$CFG/skills" | tr '\n' ' ')"
+  python3 -c "import json,sys; print('mcp:', ', '.join(json.load(open(sys.argv[1])).get('mcpServers', {})))" "$CFG/mcp-profile.json"
+  exit 0
+fi
+
+LIGHT_TOOLS="Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents"
+# Letture consentite in headless. Odysseus: niente invio, niente scritture.
+READ_TOOLS="ToolSearch,Skill,Read,mcp__brain__brain_search,mcp__brain__brain_read,mcp__brain__brain_list,mcp__brain__brain_recent,mcp__craftlead__list_leads,mcp__craftlead__get_lead,mcp__craftlead__web_search,mcp__craftlead__system_health,mcp__web-reader__webReader,mcp__odysseus__odysseus_list_emails,mcp__odysseus__odysseus_read_email,mcp__roma-agent__get_item,mcp__roma-agent__read_chat_messages,mcp__roma-agent__list_items,mcp__roma-agent__search,mcp__roma-agent__list_lists"
+DENY_WRITES="mcp__odysseus__odysseus_send_email,mcp__odysseus__odysseus_save_email_draft,mcp__odysseus__odysseus_chat,mcp__brain__brain_write"
+LIGHT_TOOLS="$LIGHT_TOOLS,$DENY_WRITES"
+
+headless=0
+for a in "$@"; do case "$a" in -p|--print) headless=1 ;; esac; done
+
+if [ -n "${AI_API_KEY:-}" ]; then
+  token="$AI_API_KEY"
+else
+  token="$(security find-generic-password -s claude-local-proxy -a "$USER" -w 2>/dev/null || true)"
+fi
+
+run_env=(env CLAUDE_CONFIG_DIR="$CFG"
+  ANTHROPIC_BASE_URL="$ANTH_BASE"
+  ANTHROPIC_AUTH_TOKEN="$token"
+  ANTHROPIC_MODEL="$AI_MODEL"
+  ANTHROPIC_DEFAULT_OPUS_MODEL="$AI_MODEL"
+  ANTHROPIC_DEFAULT_SONNET_MODEL="$AI_MODEL"
+  ANTHROPIC_DEFAULT_HAIKU_MODEL="$AI_MODEL"
+  ANTHROPIC_SMALL_FAST_MODEL="$AI_MODEL"
+  GLM_HUD_NO_USAGE=1
+  CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1)
+
+if [ "$headless" = 1 ]; then
+  cd "$CFG/workspace"
+  # Headless nessuno risponde alle richieste di permesso: senza allowlist i tool
+  # MCP venivano negati ("Auto mode is unavailable"). Solo letture in allowlist;
+  # scritture Roma solo se il chiamante (bridge) le aggiunge con --allowedTools.
+  exec "${run_env[@]}" "$BIN" --model "$AI_MODEL" --disallowedTools "$LIGHT_TOOLS"     --permission-mode dontAsk --allowedTools "$READ_TOOLS" "$@"
+fi
+
+if [ "$PWD" = "$HOME" ]; then cd "$CFG/workspace"; fi
+args=$(printf ' %q' "$@")
+cmd="exec env CLAUDE_CONFIG_DIR='$CFG' ANTHROPIC_BASE_URL='$ANTH_BASE' ANTHROPIC_AUTH_TOKEN=\$(security find-generic-password -s claude-local-proxy -a \"\$USER\" -w 2>/dev/null) ANTHROPIC_MODEL='$AI_MODEL' ANTHROPIC_DEFAULT_OPUS_MODEL='$AI_MODEL' ANTHROPIC_DEFAULT_SONNET_MODEL='$AI_MODEL' ANTHROPIC_DEFAULT_HAIKU_MODEL='$AI_MODEL' ANTHROPIC_SMALL_FAST_MODEL='$AI_MODEL' GLM_HUD_NO_USAGE=1 CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=1 '$BIN' --model '$AI_MODEL' --disallowedTools '$LIGHT_TOOLS'$args"
+BASE="a-craftlead-$(basename "$PWD")"
+if [ -n "${TMUX:-}" ]; then
+  tmux new -d -A -s "$BASE" -c "$PWD" "$cmd"
+  [ -n "${TMUX_PANE:-}" ] && tmux switch-client -c "$TMUX_PANE" -t "$BASE"
+else
+  tmux new -A -s "$BASE" -c "$PWD" "$cmd"
+fi

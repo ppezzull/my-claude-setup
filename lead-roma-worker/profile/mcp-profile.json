@@ -1,0 +1,42 @@
+{
+  "mcpServers": {
+    "roma-agent": {
+      "type": "stdio",
+      "command": "/opt/homebrew/bin/node",
+      "args": [
+        "/Users/ppezz/.roma-bridge/bin/roma-bridge.mjs",
+        "mcp",
+        "--agent",
+        "claude-mac",
+        "--config",
+        "/Users/ppezz/Library/Application Support/Roma/bridge/bridge.json"
+      ]
+    },
+    "brain": {
+      "type": "stdio",
+      "command": "/Users/ppezz/.claude-craftlead/bin/brain-mcp-relay",
+      "args": []
+    },
+    "craftlead": {
+      "type": "stdio",
+      "command": "/Users/ppezz/.local/bin/mcp-keychain-http",
+      "args": ["craftlead-mcp-token", "http://100.70.94.8:18790/mcp"]
+    },
+    "odysseus": {
+      "type": "stdio",
+      "command": "/Users/ppezz/.local/bin/odypezzus-mcp",
+      "args": []
+    },
+    "web-reader": {
+      "type": "stdio",
+      "command": "/Users/ppezz/.local/bin/mcp-keychain-http",
+      "args": ["claude-glm", "https://api.z.ai/api/mcp/web_reader/mcp"]
+    },
+    "zai-mcp-server": {
+      "type": "stdio",
+      "command": "/Users/ppezz/.local/bin/keychain-env",
+      "args": ["Z_AI_API_KEY=claude-glm", "npx", "-y", "--prefer-offline", "@z_ai/mcp-server"],
+      "env": { "Z_AI_MODE": "ZAI" }
+    }
+  }
+}
