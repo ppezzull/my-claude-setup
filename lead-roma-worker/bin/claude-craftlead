@@ -85,7 +85,8 @@ link_skill() { # nome sorgente
 }
 for s in lead-approach humanizer unslop human-writing; do link_skill "$s" "$HOME/.claude/skills/$s"; done
 for s in client-email cold-email cold-email-deliverability brain; do link_skill "$s" "$V/$s"; done
-for s in find-leads proposte; do link_skill "$s" "$PROFILE_SRC/skills/$s"; done
+for s in interview-prep salary-negotiation-prep; do link_skill "$s" "$HOME/.claude/skills/$s"; done
+for s in find-leads proposte cover-letter; do link_skill "$s" "$PROFILE_SRC/skills/$s"; done
 
 # Modello: AI_BASE_URL e AI_MODEL.
 read_env_name() {
