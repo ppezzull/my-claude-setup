@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""brain-mcp-relay: MCP stdio -> brain-mcp (http://100.70.94.8:3013/mcp), sola lettura.
+
+Sul Mac non esiste un token Brain nel portachiavi (BRAIN_MCP_TOKEN vive su nebula,
+~/.config/nebula-secrets/brain-mcp.env). Questo relay usa la "Lane 2" della skill
+brain: ssh nebula, il token viene letto DENTRO nebula e non arriva mai sul Mac,
+ne' in un file, ne' in un argomento, ne' in un log.
+
+Sola lettura: brain_write non e' esposto (tools/list lo toglie, tools/call lo rifiuta).
+Se in futuro BRAIN_MCP_TOKEN e' nell'ambiente, o il servizio Keychain
+"brain-mcp-token" esiste, il relay chiama l'endpoint direttamente.
+"""
+import base64
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+URL = os.environ.get("BRAIN_MCP_URL", "http://100.70.94.8:3013/mcp")
+READ_TOOLS = {"brain_search", "brain_read", "brain_list", "brain_recent"}
+
+REMOTE = r'''
+import json, os, subprocess, sys, urllib.request
+msg = json.loads(sys.stdin.read())
+tok = ""
+try:
+    tok = open(os.path.expanduser("~/.config/nebula-secrets/brain-mcp.env")).read()
+    tok = [l.split("=", 1)[1].strip().strip('"').strip("'") for l in tok.splitlines() if l.startswith("BRAIN_MCP_TOKEN=")]
+    tok = tok[0] if tok else ""
+except Exception:
+    tok = ""
+if not tok:
+    tok = subprocess.check_output(["docker", "exec", "brain-mcp", "printenv", "BRAIN_MCP_TOKEN"]).decode().strip()
+req = urllib.request.Request("http://100.70.94.8:3013/mcp", data=json.dumps(msg).encode(), headers={
+    "Authorization": "Bearer " + tok, "Content-Type": "application/json",
+    "Accept": "application/json, text/event-stream"})
+try:
+    body = urllib.request.urlopen(req, timeout=60).read().decode()
+except urllib.error.HTTPError as e:
+    body = json.dumps({"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32000, "message": "brain http " + str(e.code)}})
+sys.stdout.write(body)
+'''
+
+
+def direct_token():
+    tok = os.environ.get("BRAIN_MCP_TOKEN", "").strip()
+    if tok:
+        return tok
+    try:
+        return subprocess.check_output(
+            ["security", "find-generic-password", "-a", os.environ.get("USER", ""), "-s", "brain-mcp-token", "-w"],
+            stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        return ""
+
+
+def parse_body(body):
+    body = body.strip()
+    if not body:
+        return None
+    if body.startswith("{"):
+        return json.loads(body)
+    for line in body.splitlines():
+        if line.startswith("data:"):
+            return json.loads(line[5:].strip())
+    return None
+
+
+def forward(msg):
+    tok = direct_token()
+    if tok:
+        req = urllib.request.Request(URL, data=json.dumps(msg).encode(), headers={
+            "Authorization": "Bearer " + tok, "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream"})
+        try:
+            return parse_body(urllib.request.urlopen(req, timeout=60).read().decode())
+        except urllib.error.HTTPError as e:
+            return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32000, "message": "brain http " + str(e.code)}}
+    # Il sorgente remoto passa in base64: niente problemi di quoting e niente token negli argomenti.
+    remote_cmd = "sudo -u ppezz -H python3 -c 'import base64;exec(base64.b64decode(\"" + base64.b64encode(REMOTE.encode()).decode() + "\").decode())'"
+    p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "nebula", remote_cmd],
+                       input=json.dumps(msg), capture_output=True, text=True, timeout=90)
+    if p.returncode != 0:
+        return {"jsonrpc": "2.0", "id": msg.get("id"),
+                "error": {"code": -32000, "message": "brain relay: nebula non raggiungibile"}}
+    return parse_body(p.stdout)
+
+
+def reply(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        mid = msg.get("id")
+        method = msg.get("method")
+        if mid is None:
+            continue  # notifiche: niente risposta
+        if method == "tools/call" and (msg.get("params") or {}).get("name") not in READ_TOOLS:
+            reply({"jsonrpc": "2.0", "id": mid, "result": {"isError": True, "content": [
+                {"type": "text", "text": "Brain in sola lettura per questo profilo: tool non disponibile."}]}})
+            continue
+        try:
+            res = forward(msg)
+        except Exception as e:
+            res = {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "brain relay: " + type(e).__name__}}
+        if res is None:
+            res = {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "brain relay: risposta vuota"}}
+        if method == "tools/list" and "result" in res:
+            res["result"]["tools"] = [t for t in res["result"].get("tools", []) if t.get("name") in READ_TOOLS]
+        reply(res)
+
+
+if __name__ == "__main__":
+    main()
