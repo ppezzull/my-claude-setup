@@ -85,7 +85,8 @@ link_skill() { # nome sorgente
 }
 for s in lead-approach humanizer unslop human-writing; do link_skill "$s" "$HOME/.claude/skills/$s"; done
 for s in client-email cold-email cold-email-deliverability brain; do link_skill "$s" "$V/$s"; done
-for s in find-leads proposte; do link_skill "$s" "$PROFILE_SRC/skills/$s"; done
+for s in interview-prep salary-negotiation-prep; do link_skill "$s" "$HOME/.claude/skills/$s"; done
+for s in find-leads proposte cover-letter; do link_skill "$s" "$PROFILE_SRC/skills/$s"; done
 
 # Modello: AI_BASE_URL e AI_MODEL.
 read_env_name() {
@@ -108,7 +109,7 @@ fi
 
 LIGHT_TOOLS="Agent,Workflow,AskUserQuestion,ScheduleWakeup,ReportFindings,ListAgents"
 # Letture consentite in headless. Odysseus: niente invio, niente scritture.
-READ_TOOLS="ToolSearch,Skill,Read,mcp__brain__brain_search,mcp__brain__brain_read,mcp__brain__brain_list,mcp__brain__brain_recent,mcp__craftlead__list_leads,mcp__craftlead__get_lead,mcp__craftlead__web_search,mcp__craftlead__system_health,mcp__web-reader__webReader,mcp__odysseus__odysseus_list_emails,mcp__odysseus__odysseus_read_email,mcp__roma-agent__get_item,mcp__roma-agent__read_chat_messages,mcp__roma-agent__list_items,mcp__roma-agent__search,mcp__roma-agent__list_lists"
+READ_TOOLS="ToolSearch,Skill,Read,mcp__brain__brain_search,mcp__brain__brain_read,mcp__brain__brain_list,mcp__brain__brain_recent,mcp__craftlead__list_leads,mcp__craftlead__get_lead,mcp__craftlead__web_search,mcp__craftlead__system_health,mcp__web-reader__webReader,mcp__odysseus__odysseus_list_emails,mcp__odysseus__odysseus_read_email,mcp__roma-agent__get_item,mcp__roma-agent__read_chat_messages,mcp__roma-agent__list_items,mcp__roma-agent__search,mcp__roma-agent__list_lists,mcp__zai-mcp-server__ui_to_artifact,mcp__zai-mcp-server__extract_text_from_screenshot,mcp__zai-mcp-server__diagnose_error_screenshot,mcp__zai-mcp-server__understand_technical_diagram,mcp__zai-mcp-server__analyze_data_visualization,mcp__zai-mcp-server__ui_diff_check,mcp__zai-mcp-server__analyze_image,mcp__zai-mcp-server__analyze_video"
 DENY_WRITES="mcp__odysseus__odysseus_send_email,mcp__odysseus__odysseus_save_email_draft,mcp__odysseus__odysseus_chat,mcp__brain__brain_write"
 LIGHT_TOOLS="$LIGHT_TOOLS,$DENY_WRITES"
 

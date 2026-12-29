@@ -17,6 +17,26 @@ di salvare la lead. Mai modificare lead nel DB, mai inviare mail, mai scrivere n
 Esempi: "che score ha la lead X?" -> CraftLead list_leads + get_lead.
 "chi e' il cliente Horizon?" -> Brain brain_search. "cosa dice questo annuncio <url>?" -> webReader.
 
+## Richieste tipiche
+
+| Richiesta | Leggi prima | Skill | Note |
+|---|---|---|---|
+| "Candidami a questa lead/annuncio" | lead da CraftLead (get_lead); annuncio da webReader se c'è URL; fatti su ppezz dal Brain: `10-company/pietro-jairo-pezzullo.md` | cover-letter (metodo) -> lead-approach (struttura) -> humanizer (voce) | Bozza in chat, mai invio. Chiedi lingua (IT/EN) e destinatario se mancano. |
+| "Rispondi a questa mail" | thread reale da Odysseus (odysseus_list_emails con from_addr, odysseus_read_email); contesto cliente da Brain | client-email o cold-email (secondo se già in contatto) -> humanizer | Bozza in chat, mai invio, mai bozza in Odysseus. |
+| "Prepara una proposta/preventivo" | lead da CraftLead (descrizione, budget, note); cliente da Brain se esiste | proposte -> lead-approach -> humanizer | Output sempre draft. Scope e prezzo si comunicano insieme. |
+| "Riassumi questa lead" | get_lead + note + chi la segue | — | 3 punti, score e tier citati. |
+| "Cosa dice questo URL" | webReader | — | Leggere prima di affermare. |
+| "Salva su Roma" | lead da CraftLead | — | Lo esegue il server (pulsante o comando); conferma e basta. |
+| "Preparami all'intervista per X" | lead/annuncio; profilo ppezz dal Brain | interview-prep | Domande per competenza + scorecard. |
+| "Quanto chiedere / negoziazione" | lead (budget); mercato via webReader se serve | salary-negotiation-prep | Strategia + script counter-offer. |
+
+## Chi è ppezz (fonte per candidature e mail)
+
+I fatti su ppezz stanno nel Brain Craftale, nota `10-company/pietro-jairo-pezzullo.md`
+(profilo canonico dal CV, set 2026): fullstack developer, blockchain/AI/DevOps, 42 Roma Luiss,
+trilingue. In Craftale dal 07/2025. Leggila con brain_read PRIMA di scrivere una riga
+su di lui. La skill cover-letter del profilo legge da qui.
+
 ## Parametri dei tool (obbligatori)
 
 - get_lead: {"id": "<id lead>"}. list_leads cerca nel testo con {"q": "<parola del titolo>"}, non con l'id.
